@@ -245,6 +245,17 @@ ol.steps{margin:0;padding-inline-start:22px}ol.steps li{margin:3px 0}
   #scene{grid-row:2}
   .labcol{overflow:visible}
 }
+@media (max-width:640px){
+ #top{gap:6px;padding:0 8px;height:50px}
+ #top .ttl{font-size:15px}#top .ttl small{display:none}
+ #prog{display:none}#progTxt{min-width:0;font-size:12px}
+ .tbtn{padding:4px 7px;font-size:13px}
+ #btnToc,#btnLab{font-size:0}#btnToc::before{content:"☰";font-size:15px}#btnLab::before{content:"🧪";font-size:15px}
+ #whoName{max-width:60px!important}
+ #stage{top:50px;bottom:56px}
+ #nav{height:56px;gap:10px}.nbtn{padding:7px 16px;font-size:15px}
+ #rotateHint{top:54px;font-size:12px;white-space:nowrap}
+}
 </style>
 </head>
 <body>
@@ -954,8 +965,20 @@ addEventListener('resize',fitWorld);
 const P={limit:20,back:15,delayMs:2000,freq:2000};
 let tilt=0,reference=0,calibrated=false,badTime=0,alarm=false,warning=false,diff=0,soundOn=true,labTimer=null,actx=null,beepUntil=0;
 const $=id=>document.getElementById(id);
-function ensureAudio(){try{if(!actx)actx=new (window.AudioContext||window.webkitAudioContext)();if(actx.state==='suspended')actx.resume();}catch(e){}}
-function beep(freq,ms){if(!soundOn||!actx)return;try{const o=actx.createOscillator(),g=actx.createGain();o.type='square';o.frequency.value=freq;g.gain.value=0.06;o.connect(g);g.connect(actx.destination);const t=actx.currentTime;o.start(t);o.stop(t+ms/1000);}catch(e){}}
+function wavURI(freq,ms,vol){const sr=22050,n=Math.round(sr*ms/1000),b=new ArrayBuffer(44+n*2),v=new DataView(b);
+ const w=(o,s)=>{for(let i=0;i<s.length;i++)v.setUint8(o+i,s.charCodeAt(i));};
+ w(0,'RIFF');v.setUint32(4,36+n*2,true);w(8,'WAVE');w(12,'fmt ');v.setUint32(16,16,true);v.setUint16(20,1,true);v.setUint16(22,1,true);v.setUint32(24,sr,true);v.setUint32(28,sr*2,true);v.setUint16(32,2,true);v.setUint16(34,16,true);w(36,'data');v.setUint32(40,n*2,true);
+ const fade=Math.min(200,n/4);for(let i=0;i<n;i++){const s=(Math.sin(2*Math.PI*freq*i/sr)>=0?1:-1)*vol*Math.min(1,i/fade,(n-i)/fade);v.setInt16(44+i*2,s*32767,true);}
+ let bin='';const u=new Uint8Array(b);for(let i=0;i<u.length;i+=8192)bin+=String.fromCharCode.apply(null,u.subarray(i,i+8192));return 'data:audio/wav;base64,'+btoa(bin);}
+const WAV={};let beepEl=null,audioUnlocked=false;
+function ensureAudio(){
+ try{if(navigator.audioSession)navigator.audioSession.type='playback';}catch(e){}
+ try{if(!actx)actx=new (window.AudioContext||window.webkitAudioContext)();if(actx.state==='suspended')actx.resume();}catch(e){}
+ if(!audioUnlocked){try{beepEl=beepEl||new Audio();beepEl.src=wavURI(440,40,0.0001);const pr=beepEl.play();if(pr&&pr.then)pr.then(()=>{audioUnlocked=true;},()=>{});else audioUnlocked=true;}catch(e){}}}
+function beepWA(freq,ms){if(!actx)return;try{const o=actx.createOscillator(),g=actx.createGain();o.type='square';o.frequency.value=freq;g.gain.value=0.2;o.connect(g);g.connect(actx.destination);const t=actx.currentTime;o.start(t);o.stop(t+ms/1000);}catch(e){}}
+function beep(freq,ms){if(!soundOn)return;const k=freq+'_'+ms;
+ if(beepEl&&audioUnlocked){try{WAV[k]=WAV[k]||wavURI(freq,ms,0.5);if(beepEl.dataset.k!==k){beepEl.src=WAV[k];beepEl.dataset.k=k;}beepEl.currentTime=0;const pr=beepEl.play();if(pr&&pr.catch)pr.catch(()=>beepWA(freq,ms));return;}catch(e){}}
+ beepWA(freq,ms);}
 function sensorPitch(){return tilt;} // simulated: board rigidly fixed on upper back => board tilt == trunk tilt
 function tick(){
   if(calibrated){
@@ -982,13 +1005,21 @@ const tl=$('tilt');
 function setTilt(v){tilt=+v;tl.value=v;$('tiltVal').textContent=v+'°';setTiltVis(tilt);}
 tl.addEventListener('input',()=>{ensureAudio();setTilt(tl.value);});
 document.querySelectorAll('.presets button').forEach(b=>b.onclick=()=>{ensureAudio();setTilt(b.dataset.t);});
-function readP(){const l=+$('pLimit').value,bk=+$('pBack').value,d=+$('pDelay').value,f=+$('pFreq').value;
-  if(!(bk<l)){$('pErr').textContent='تنبيه: رقم العودة يجب أن يكون أصغر من الحد.';return;}
-  if(isNaN(l)||isNaN(bk)||isNaN(d)||isNaN(f)||d<0||f<100){$('pErr').textContent='تحقّق من الأرقام.';return;}
-  $('pErr').textContent='';P.limit=l;P.back=bk;P.delayMs=d;P.freq=f;}
-['pLimit','pBack','pDelay','pFreq'].forEach(id=>$(id).addEventListener('input',readP));
+function readP(ev){const num=id=>{const s=$(id).value.trim();return s===''?NaN:+s;};
+  clearTimeout(window._pT);let l=num('pLimit'),bk=num('pBack'),d=num('pDelay'),f=num('pFreq');const commit=!ev||ev.type!=='input';
+  if([l,bk,d,f].some(isNaN)){if(commit){if(isNaN(l))l=P.limit;if(isNaN(bk))bk=P.back;if(isNaN(d))d=P.delayMs;if(isNaN(f))f=P.freq;}else return;}
+  const cl=(x,a,b)=>Math.min(b,Math.max(a,x));l=cl(Math.round(l),1,90);bk=cl(Math.round(bk),0,89);d=cl(Math.round(d),0,10000);f=cl(Math.round(f),100,5000);
+  let note='';
+  if(bk>=l){ if(!commit){$('pErr').style.color='#ffd479';$('pErr').textContent='⏳ رقم العودة يجب أن يكون أصغر من الحد…';clearTimeout(window._pT);window._pT=setTimeout(()=>readP({type:'change'}),1200);return;}
+    bk=Math.max(0,l-5);note='عدّلنا رقم العودة إلى '+bk+' ليكون أصغر من الحد. ';}
+  if(commit){$('pLimit').value=l;$('pBack').value=bk;$('pDelay').value=d;$('pFreq').value=f;}
+  const changed=(l!==P.limit||bk!==P.back||d!==P.delayMs||f!==P.freq);
+  P.limit=l;P.back=bk;P.delayMs=d;P.freq=f;
+  if(changed){badTime=0;alarm=false;warning=false;if(calibrated)showIcon('happy');tick();}
+  $('pErr').style.color='#9be3b4';$('pErr').textContent=note+'✔ طُبّقت الأرقام: الحد '+l+'°، العودة '+bk+'°، الانتظار '+(d/1000)+' ث، النغمة '+f+' هرتز.';}
+['pLimit','pBack','pDelay','pFreq'].forEach(id=>{$(id).addEventListener('input',readP);$(id).addEventListener('change',readP);$(id).addEventListener('blur',readP);});
 $('pReset').onclick=()=>{$('pLimit').value=20;$('pBack').value=15;$('pDelay').value=2000;$('pFreq').value=2000;readP();};
-$('labSound').onclick=()=>{soundOn=!soundOn;$('labSound').textContent=soundOn?'🔊 الصوت يعمل':'🔇 الصوت متوقف';};
+$('labSound').onclick=()=>{ensureAudio();soundOn=!soundOn;$('labSound').textContent=soundOn?'🔊 الصوت يعمل':'🔇 الصوت متوقف';if(soundOn)setTimeout(()=>beep(P.freq,200),80);};
 let logN=0;
 $('logBtn').onclick=()=>{logN++;const r=document.createElement('tr');const res=!calibrated?'بلا معايرة':(alarm?'🙁 تنبيه':(warning?'😕 انتظار':'🙂 لا تنبيه'));
   r.innerHTML=`<td>${logN}</td><td>${tilt}°</td><td>${calibrated?Math.round(diff)+'°':'—'}</td><td>${res}</td>`;document.querySelector('#logT tbody').appendChild(r);};
